@@ -1,0 +1,615 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LEGO Retro Tetris</title>
+
+<style>
+*{
+    margin:0;
+    padding:0;
+    box-sizing:border-box;
+}
+
+body{
+    background:#081018;
+    color:white;
+    font-family:Verdana,sans-serif;
+    min-height:100vh;
+    display:flex;
+    justify-content:center;
+    align-items:center;
+}
+
+.container{
+    display:flex;
+    gap:20px;
+    flex-wrap:wrap;
+}
+
+canvas{
+    background:#0b0f14;
+}
+
+#board{
+    border:4px solid #ffd54f;
+    box-shadow:0 0 20px rgba(255,213,79,.5);
+}
+
+.panel{
+    width:240px;
+    background:#111827;
+    border:4px solid #ffd54f;
+    border-radius:12px;
+    padding:20px;
+    box-shadow:0 0 20px rgba(255,213,79,.3);
+}
+
+.title{
+    text-align:center;
+    color:#ffd54f;
+    font-size:24px;
+    font-weight:bold;
+    margin-bottom:16px;
+    text-shadow:0 0 8px #ffd54f;
+}
+
+.score{
+    color:#00ff99;
+    font-size:22px;
+    margin-bottom:15px;
+    text-shadow:0 0 8px #00ff99;
+}
+
+select,
+button{
+    width:100%;
+    padding:10px;
+    margin-top:8px;
+    border:none;
+    border-radius:8px;
+    background:#ffd54f;
+    font-weight:bold;
+    cursor:pointer;
+}
+
+button:hover{
+    background:#ffeb3b;
+}
+
+#next{
+    margin-top:10px;
+    border:2px solid #ffd54f;
+}
+
+#message{
+    margin-top:15px;
+    text-align:center;
+    color:#ff5c5c;
+    font-weight:bold;
+    min-height:28px;
+}
+
+.help{
+    margin-top:15px;
+    font-size:13px;
+    line-height:1.6;
+}
+
+.scanlines{
+    position:fixed;
+    inset:0;
+    pointer-events:none;
+    background:
+    repeating-linear-gradient(
+        to bottom,
+        rgba(255,255,255,.03),
+        rgba(255,255,255,.03) 2px,
+        transparent 2px,
+        transparent 4px
+    );
+}
+</style>
+</head>
+
+<body>
+
+<audio id="bgm" loop>
+    <source src="dreamy_rabbit-8-bit-game-music-122259.mp3" type="audio/mpeg">
+</audio>
+
+<div class="scanlines"></div>
+
+<div class="container">
+
+    <canvas id="board" width="300" height="600"></canvas>
+
+    <div class="panel">
+
+        <div class="title">🧱 LEGO TETRIS</div>
+
+        <div class="score">
+            SCORE : <span id="score">0</span>
+        </div>
+
+        <label>난이도</label>
+
+        <select id="difficulty">
+            <option value="700">Easy</option>
+            <option value="250">Hard</option>
+        </select>
+
+        <button id="startBtn">START</button>
+        <button id="pauseBtn">PAUSE</button>
+        <button id="resumeBtn">RESUME</button>
+        <button id="endBtn">END GAME</button>
+
+        <h3 style="margin-top:20px;">NEXT</h3>
+
+        <canvas id="next" width="120" height="120"></canvas>
+
+        <div id="message"></div>
+
+        <div class="help">
+            ◀ ▶ 이동<br>
+            ▲ 회전<br>
+            SPACE 빠른 낙하
+        </div>
+
+    </div>
+</div>
+
+<script>
+const canvas = document.getElementById('board');
+const ctx = canvas.getContext('2d');
+
+const nextCanvas = document.getElementById('next');
+const nextCtx = nextCanvas.getContext('2d');
+
+const scoreEl = document.getElementById('score');
+const messageEl = document.getElementById('message');
+
+const bgm = document.getElementById('bgm');
+bgm.volume = 0.3;
+
+const COLS = 10;
+const ROWS = 20;
+const SIZE = 30;
+
+let board;
+let current;
+let nextPiece;
+
+let timer = null;
+let score = 0;
+let paused = false;
+let gameRunning = false;
+
+const colors = [
+'#e53935',
+'#1e88e5',
+'#fdd835',
+'#43a047',
+'#8e24aa',
+'#fb8c00',
+'#00acc1'
+];
+
+const shapes = [
+[[1,1,1,1]],
+[[1,1],[1,1]],
+[[0,1,0],[1,1,1]],
+[[1,1,0],[0,1,1]],
+[[0,1,1],[1,1,0]],
+[[1,0,0],[1,1,1]],
+[[0,0,1],[1,1,1]]
+];
+
+function createPiece(){
+
+    const index = Math.floor(
+        Math.random() * shapes.length
+    );
+
+    return {
+        shape: shapes[index].map(r => [...r]),
+        color: colors[index],
+        x: 3,
+        y: 0
+    };
+}
+
+function initBoard(){
+
+    board = Array.from(
+        {length:ROWS},
+        () => Array(COLS).fill(0)
+    );
+
+    score = 0;
+    scoreEl.textContent = score;
+
+    current = createPiece();
+    nextPiece = createPiece();
+
+    drawNext();
+}
+
+function drawBrick(x,y,color,context=ctx,size=SIZE){
+
+    context.fillStyle=color;
+
+    context.fillRect(
+        x*size+1,
+        y*size+1,
+        size-2,
+        size-2
+    );
+
+    context.fillStyle='rgba(255,255,255,.35)';
+
+    context.fillRect(
+        x*size+2,
+        y*size+2,
+        size-4,
+        5
+    );
+
+    context.beginPath();
+
+    context.fillStyle='rgba(255,255,255,.45)';
+
+    context.arc(
+        x*size+size/2,
+        y*size+size/2,
+        size/6,
+        0,
+        Math.PI*2
+    );
+
+    context.fill();
+}
+
+function drawBoard(){
+
+    ctx.clearRect(
+        0,
+        0,
+        canvas.width,
+        canvas.height
+    );
+
+    for(let y=0;y<ROWS;y++){
+
+        for(let x=0;x<COLS;x++){
+
+            if(board[y][x]){
+
+                drawBrick(
+                    x,
+                    y,
+                    board[y][x]
+                );
+
+            }
+        }
+    }
+
+    current.shape.forEach((row,dy)=>{
+
+        row.forEach((value,dx)=>{
+
+            if(value){
+
+                drawBrick(
+                    current.x+dx,
+                    current.y+dy,
+                    current.color
+                );
+
+            }
+
+        });
+
+    });
+
+}
+
+function drawNext(){
+
+    nextCtx.clearRect(
+        0,
+        0,
+        nextCanvas.width,
+        nextCanvas.height
+    );
+
+    nextPiece.shape.forEach((row,y)=>{
+
+        row.forEach((value,x)=>{
+
+            if(value){
+
+                drawBrick(
+                    x+1,
+                    y+1,
+                    nextPiece.color,
+                    nextCtx,
+                    25
+                );
+
+            }
+
+        });
+
+    });
+
+}
+
+function collision(){
+
+    for(let y=0;y<current.shape.length;y++){
+
+        for(let x=0;x<current.shape[y].length;x++){
+
+            if(!current.shape[y][x]) continue;
+
+            const nx = current.x + x;
+            const ny = current.y + y;
+
+            if(
+                nx < 0 ||
+                nx >= COLS ||
+                ny >= ROWS
+            ){
+                return true;
+            }
+
+            if(
+                ny >= 0 &&
+                board[ny][nx]
+            ){
+                return true;
+            }
+
+        }
+
+    }
+
+    return false;
+}
+
+function clearLines(){
+
+    let lines = 0;
+
+    for(let y=ROWS-1;y>=0;y--){
+
+        if(board[y].every(v=>v)){
+
+            board.splice(y,1);
+
+            board.unshift(
+                Array(COLS).fill(0)
+            );
+
+            lines++;
+            y++;
+        }
+    }
+
+    if(lines){
+
+        score += lines * 100;
+
+        scoreEl.textContent = score;
+    }
+}
+
+function merge(){
+
+    current.shape.forEach((row,y)=>{
+
+        row.forEach((value,x)=>{
+
+            if(value){
+
+                board[current.y+y][current.x+x]
+                    = current.color;
+            }
+
+        });
+
+    });
+
+    clearLines();
+
+    current = nextPiece;
+
+    current.x = 3;
+    current.y = 0;
+
+    nextPiece = createPiece();
+
+    drawNext();
+
+    if(collision()){
+
+        gameOver();
+
+    }
+}
+
+function drop(){
+
+    if(paused) return;
+    if(!gameRunning) return;
+
+    current.y++;
+
+    if(collision()){
+
+        current.y--;
+
+        merge();
+    }
+
+    drawBoard();
+}
+
+function rotate(){
+
+    const old = current.shape;
+
+    const rotated =
+        old[0].map((_,i)=>
+            old.map(row=>row[i]).reverse()
+        );
+
+    current.shape = rotated;
+
+    if(collision()){
+
+        current.shape = old;
+    }
+}
+
+function gameOver(text="GAME OVER"){
+
+    clearInterval(timer);
+
+    paused = true;
+    gameRunning = false;
+
+    bgm.pause();
+    bgm.currentTime = 0;
+
+    messageEl.textContent = text;
+}
+
+document.addEventListener('keydown',(e)=>{
+
+    if(!gameRunning) return;
+    if(paused) return;
+
+    if(e.code === 'Space'){
+
+        e.preventDefault();
+
+        while(true){
+
+            current.y++;
+
+            if(collision()){
+
+                current.y--;
+
+                merge();
+
+                break;
+            }
+        }
+
+        drawBoard();
+        return;
+    }
+
+    switch(e.key){
+
+        case 'ArrowLeft':
+
+            current.x--;
+
+            if(collision()){
+                current.x++;
+            }
+
+            break;
+
+        case 'ArrowRight':
+
+            current.x++;
+
+            if(collision()){
+                current.x--;
+            }
+
+            break;
+
+        case 'ArrowUp':
+
+            rotate();
+
+            break;
+    }
+
+    drawBoard();
+});
+
+document.getElementById('startBtn')
+.addEventListener('click',()=>{
+
+    clearInterval(timer);
+
+    bgm.play();
+
+    paused = false;
+    gameRunning = true;
+
+    messageEl.textContent = '';
+
+    bgm.currentTime = 0;
+
+    bgm.play().catch(()=>{});
+
+    const speed =
+        Number(
+            document.getElementById('difficulty').value
+        );
+
+    initBoard();
+    drawBoard();
+
+    timer = setInterval(
+        drop,
+        speed
+    );
+});
+
+document.getElementById('pauseBtn')
+.addEventListener('click',()=>{
+
+    if(!gameRunning) return;
+
+    paused = true;
+    bgm.pause();
+
+    messageEl.textContent = 'PAUSED';
+});
+
+document.getElementById('resumeBtn')
+.addEventListener('click',()=>{
+
+    if(!gameRunning) return;
+
+    paused = false;
+
+    bgm.play().catch(()=>{});
+
+    messageEl.textContent = '';
+});
+
+document.getElementById('endBtn')
+.addEventListener('click',()=>{
+
+    gameOver('GAME ENDED');
+});
+
+initBoard();
+drawBoard();
+
+</script>
+
+</body>
+</html>
